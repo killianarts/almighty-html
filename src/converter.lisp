@@ -4,19 +4,18 @@
 
 (in-package #:almighty-html/converter)
 
-(defun read-file-to-string (path)
-  "Read the contents of a file into a string."
-  (with-open-file (stream path :direction :input :external-format :utf-8)
-    (let ((string (make-string (file-length stream))))
-      (read-sequence string stream)
-      string)))
-
-(defun convert-html-to-almighty (source output-path)
-  "Convert HTML to almighty-html s-expression format and write to OUTPUT-PATH.
-SOURCE is either a pathname to an HTML file or an almighty-html/parser:document-node.
-Returns the output pathname."
+(defun convert-html-to-almighty (source &optional output-path (indent 2))
+  "Convert HTML to almighty-html s-expression format.
+SOURCE is either a pathname/filename string to an HTML file or an
+almighty-html/parser:document-node.
+When OUTPUT-PATH is provided, writes the result to OUTPUT-PATH and returns it.
+When OUTPUT-PATH is NIL, returns the lispified string directly.
+INDENT controls indentation (default 2 spaces per level, NIL for compact output)."
   (let ((doc (etypecase source
                ((or string pathname)
-                (almighty-html/parser:parse-html (read-file-to-string source)))
+                (almighty-html/parser:parse-html
+                 (uiop:read-file-string source :external-format :utf-8)))
                (almighty-html/parser:document-node source))))
-    (almighty-html/parser/serializer:write-lispified-node doc output-path)))
+    (if output-path
+        (almighty-html/parser/serializer:write-lispified-node doc output-path :indent indent)
+        (almighty-html/parser/serializer:lispify-node doc :indent indent))))

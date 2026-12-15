@@ -1,26 +1,26 @@
 (defsystem "almighty-html"
-  :version "1.5.0"
+  :version "2.0.0"
   :description "Component-oriented HTML DSL with a built-in HTML parser"
   :author "Micah Killian, Akira Tempaku, Bo Yao"
   :maintainer "Micah Killian <micah@almightylisp.com>"
   :license "MIT"
   :pathname "src"
   :serial t
-  :depends-on ("alexandria" "str")
-  :components ((:module "parser"
+  :components ((:file "utils")
+               (:module "parser"
                 :serial t
                 :components ((:file "dom")
                              (:file "input-stream")
                              (:file "serializer")
                              (:file "parser")
                              (:file "package")))
-               (:file "utils")
                (:file "element")
                (:file "dsl")
                (:file "builtin")
                (:file "web-components")
                (:file "converter")
-               (:file "main")))
+               (:file "main"))
+  :in-order-to ((test-op (test-op "almighty-html/tests"))))
 
 (defsystem "almighty-html/tests"
   :description "Tests for almighty-html"
@@ -35,4 +35,12 @@
                (:module "tests/html"
                 :serial t
                 :depends-on ("tests/parser")
-                :components ((:file "html-file-tests")))))
+                :components ((:file "html-file-tests")))
+               (:module "tests"
+                :serial t
+                :depends-on ("tests/parser")
+                :components ((:file "utils")
+                             (:file "element")
+                             (:file "dsl"))))
+  :perform (test-op (o c)
+             (uiop:symbol-call :almighty-html/tests :run-all-tests)))

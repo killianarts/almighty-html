@@ -41,9 +41,19 @@
    #:comment-node
    #:doctype-node
 
+   ;; DOM constructors
+   #:make-document
+   #:make-element
+   #:make-text-node
+   #:make-comment-node
+   #:make-doctype-node
+
    ;; DOM accessors
    #:node-parent
    #:node-children
+   #:document-doctype
+   #:document-quirks-mode
+   #:document-children
    #:element-tag-name
    #:element-namespace
    #:element-attributes
@@ -53,7 +63,12 @@
    #:doctype-name
    #:doctype-public-id
    #:doctype-system-id
-   #:document-children
+
+   ;; DOM tree mutators
+   #:append-child
+   #:insert-child-before
+   #:remove-child
+   #:last-child
 
    ;; DOM utilities
    #:node-type

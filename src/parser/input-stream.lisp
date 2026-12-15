@@ -43,21 +43,23 @@
 
 (defun preprocess-input (string)
   "Normalize newlines: CR LF → LF, standalone CR → LF.
-Per WHATWG §13.2.3.5."
-  (with-output-to-string (out)
-    (loop with len = (length string)
-          with i = 0
-          while (< i len)
-          for ch = (char string i)
-          do (cond
-               ((char= ch #\Return)
-                (write-char #\Newline out)
-                ;; Skip following LF if present
-                (when (and (< (1+ i) len)
-                           (char= (char string (1+ i)) #\Newline))
-                  (incf i)))
-               (t (write-char ch out)))
-             (incf i))))
+Per WHATWG §13.2.3.5. Avoids copying when no CR is present."
+  (if (not (find #\Return string))
+      string
+      (with-output-to-string (out)
+        (loop with len = (length string)
+              with i = 0
+              while (< i len)
+              for ch = (char string i)
+              do (cond
+                   ((char= ch #\Return)
+                    (write-char #\Newline out)
+                    ;; Skip following LF if present
+                    (when (and (< (1+ i) len)
+                               (char= (char string (1+ i)) #\Newline))
+                      (incf i)))
+                   (t (write-char ch out)))
+                 (incf i)))))
 
 (defun stream-next-char (stream)
   "Consume and return the next character, or NIL at EOF."

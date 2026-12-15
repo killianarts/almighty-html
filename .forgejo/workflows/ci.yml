@@ -67,4 +67,4 @@ jobs:
           key: ${{ steps.restore-cache.outputs.cache-primary-key }}
 
       - name: Run tests
-        run: .qlot/bin/rove almighty-html.asd
+        run: .qlot/bin/ros -e '(asdf:test-system :almighty-html)' -q

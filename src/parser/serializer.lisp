@@ -1,14 +1,27 @@
- ;;;; serializer.lisp — DOM-to-HTML serializer
-;;;; Converts a DOM tree back into an HTML string for testing and output.
+;;;; serializer.lisp — DOM-to-HTML and DOM-to-Lisp serializer
+;;;; Converts a DOM tree back into an HTML string or almighty-html s-expression.
 
 (defpackage #:almighty-html/parser/serializer
   (:use #:cl)
   (:local-nicknames (#:dom #:almighty-html/parser/dom))
+  (:import-from #:almighty-html/utils
+                #:write-escaped-html-text
+                #:write-escaped-html-attribute)
   (:export #:serialize-node
            #:lispify-node
            #:write-lispified-node))
 
 (in-package #:almighty-html/parser/serializer)
+
+(defparameter *void-elements-table*
+  (let ((ht (make-hash-table :test #'equalp)))
+    (dolist (name dom:*void-elements* ht)
+      (setf (gethash name ht) t))))
+
+(defparameter *raw-text-elements-table*
+  (let ((ht (make-hash-table :test #'equalp)))
+    (dolist (name dom:*raw-text-elements* ht)
+      (setf (gethash name ht) t))))
 
 (defun serialize-node (node &key (indent nil) (level 0))
   "Serialize a DOM node to an HTML string.
@@ -24,7 +37,9 @@ If INDENT is non-NIL, pretty-print with that many spaces per level."
 
     (dom:doctype-node
      (when indent (write-indent stream indent level))
-     (format stream "<!DOCTYPE ~a>" (or (dom:doctype-name node) "html"))
+     (write-string "<!DOCTYPE " stream)
+     (write-string (or (dom:doctype-name node) "html") stream)
+     (write-char #\> stream)
      (when indent (write-char #\Newline stream)))
 
     (dom:text-node
@@ -33,13 +48,15 @@ If INDENT is non-NIL, pretty-print with that many spaces per level."
            (let ((trimmed (string-trim '(#\Space #\Tab #\Newline) data)))
              (when (> (length trimmed) 0)
                (write-indent stream indent level)
-               (write-string (escape-html-text trimmed) stream)
+               (write-escaped-html-text trimmed stream :escape-quotes nil)
                (write-char #\Newline stream)))
-           (write-string (escape-html-text data) stream))))
+           (write-escaped-html-text data stream :escape-quotes nil))))
 
     (dom:comment-node
      (when indent (write-indent stream indent level))
-     (format stream "<!--~a-->" (dom:comment-data node))
+     (write-string "<!--" stream)
+     (write-string (dom:comment-data node) stream)
+     (write-string "-->" stream)
      (when indent (write-char #\Newline stream)))
 
     (dom:element-node
@@ -49,25 +66,31 @@ If INDENT is non-NIL, pretty-print with that many spaces per level."
        (write-string tag stream)
        ;; Attributes
        (loop for (name . value) in (dom:element-attributes node)
-             do (format stream " ~a=\"~a\"" name (escape-html-attribute value)))
-       ;; Self-closing or void
+             do (write-char #\Space stream)
+                (write-string name stream)
+                (write-string "=\"" stream)
+                (write-escaped-html-attribute value stream :collapse-whitespace nil)
+                (write-char #\" stream))
+       ;; Void vs normal element
        (cond
-         ((member tag dom:*void-elements* :test #'string-equal)
-          (write-string ">" stream)
+         ((gethash tag *void-elements-table*)
+          (write-char #\> stream)
           (when indent (write-char #\Newline stream)))
          (t
-          (write-string ">" stream)
+          (write-char #\> stream)
           (when indent (write-char #\Newline stream))
           ;; Children — raw text elements get unescaped output
-          (if (member tag dom:*raw-text-elements* :test #'string-equal)
-              (loop :for child :across (dom:node-children node)
-                    :do (when (typep child 'dom:text-node)
-                          (write-string (dom:text-data child) stream)))
-              (loop :for child :across (dom:node-children node)
-                    :do (serialize-to-stream child stream indent (1+ level))))
+          (if (gethash tag *raw-text-elements-table*)
+              (loop for child across (dom:node-children node)
+                    when (typep child 'dom:text-node)
+                      do (write-string (dom:text-data child) stream))
+              (loop for child across (dom:node-children node)
+                    do (serialize-to-stream child stream indent (1+ level))))
           ;; Closing tag
           (when indent (write-indent stream indent level))
-          (format stream "</~a>" tag)
+          (write-string "</" stream)
+          (write-string tag stream)
+          (write-char #\> stream)
           (when indent (write-char #\Newline stream))))))))
 
 (defun lispify-node (node &key (indent 2) (level 0))
@@ -76,14 +99,13 @@ INDENT controls indentation (default 2 spaces per level, NIL for compact output)
   (with-output-to-string (s)
     (serialize-to-lisp node s indent level)))
 
-(defun escape-lisp-string (string)
-  "Escape a string for inclusion in a Lisp double-quoted string literal."
-  (with-output-to-string (s)
-    (loop for ch across string
-          do (case ch
-               (#\\ (write-string "\\\\" s))
-               (#\" (write-string "\\\"" s))
-               (t   (write-char ch s))))))
+(defun write-escaped-lisp-string (string stream)
+  "Write STRING to STREAM escaped for inclusion in a Lisp double-quoted string literal."
+  (loop for ch across string
+        do (case ch
+             (#\\ (write-string "\\\\" stream))
+             (#\" (write-string "\\\"" stream))
+             (t   (write-char ch stream)))))
 
 (defun lisp-visible-p (node indent)
   "Return T if NODE would produce output in lispified form."
@@ -98,67 +120,74 @@ INDENT controls indentation (default 2 spaces per level, NIL for compact output)
     (t t)))
 
 (defun serialize-to-lisp (node stream indent level)
-  "Serialize NODE to stream. Each call writes its content without a trailing newline."
+  "Serialize NODE to STREAM as an almighty-html s-expression without a trailing newline."
   (typecase node
     (dom:document-node
      (let ((visible (remove-if-not (lambda (c) (lisp-visible-p c indent))
                                    (coerce (dom:node-children node) 'list))))
        (loop for (child . rest) on visible
              do (serialize-to-lisp child stream indent level)
-                (when (and indent rest)
-                  (write-char #\Newline stream)))))
+                (when rest
+                  (write-char (if indent #\Newline #\Space) stream)))))
 
     (dom:doctype-node nil)
 
     (dom:text-node
      (let ((data (dom:text-data node)))
        (if indent
-           ;; Removed Space -- we want to keep spaces because we need space between <i>/<b> elements within <p> elements.
+           ;; Preserve spaces around inline elements (e.g. <i>/<b> within <p>)
            (let ((trimmed (string-trim '(#\Tab #\Newline) data)))
              (when (> (length trimmed) 0)
                (write-indent stream indent level)
                (write-char #\" stream)
-               (write-string (escape-lisp-string trimmed) stream)
+               (write-escaped-lisp-string trimmed stream)
                (write-char #\" stream)))
            (progn
              (write-char #\" stream)
-             (write-string (escape-lisp-string data) stream)
+             (write-escaped-lisp-string data stream)
              (write-char #\" stream)))))
 
     (dom:comment-node nil)
 
     (dom:element-node
-     (write-char #\Newline stream)
      (let ((tag (dom:element-tag-name node)))
        (when indent (write-indent stream indent level))
        (write-char #\( stream)
        (write-string tag stream)
        ;; Attributes
-       (loop :for (name . value) :in (dom:element-attributes node)
-             :do (format stream " :~a \"~a\"" name (escape-lisp-string value)))
-       ;; Self-closing or void
+       (loop for (name . value) in (dom:element-attributes node)
+             do (write-string " :" stream)
+                (write-string name stream)
+                (write-string " \"" stream)
+                (write-escaped-lisp-string value stream)
+                (write-char #\" stream))
+       ;; Void vs normal element
        (cond
-         ((member tag dom:*void-elements* :test #'string-equal)
+         ((gethash tag *void-elements-table*)
           (write-char #\) stream))
          (t
-          (let ((visible (when indent
-                           (remove-if-not (lambda (c) (lisp-visible-p c indent))
-                                          (coerce (dom:node-children node) 'list)))))
+          (let ((visible (remove-if-not (lambda (c) (lisp-visible-p c indent))
+                                        (coerce (dom:node-children node) 'list))))
             (cond
-              ((and indent (null visible))
+              ((null visible)
                (write-char #\) stream))
               ((null indent)
-               (loop :for child :across (dom:node-children node)
-                     :do (serialize-to-lisp child stream nil level))
+               (dolist (child visible)
+                 (write-char #\Space stream)
+                 (serialize-to-lisp child stream nil level))
                (write-char #\) stream))
+              ((and (null (rest visible))
+                    (typep (first visible) 'dom:text-node))
+               ;; Single text child stays inline on the same line
+               (let ((trimmed (string-trim '(#\Tab #\Newline) (dom:text-data (first visible)))))
+                 (write-string " \"" stream)
+                 (write-escaped-lisp-string trimmed stream)
+                 (write-string "\")" stream)))
               (t
-               ;; This is causing the newline before text nodes
-               ;; (write-char #\Newline stream)
-               ;; (loop :for (child . rest) :on visible
-               ;;       :do (serialize-to-lisp child stream indent (1+ level))
-               ;;           (when rest (write-char #\Newline stream)))
-               (loop :for (child . rest) :on visible
-                     :do (serialize-to-lisp child stream 1 1))
+               (write-char #\Newline stream)
+               (loop for (child . rest) on visible
+                     do (serialize-to-lisp child stream indent (1+ level))
+                        (when rest (write-char #\Newline stream)))
                (write-char #\) stream))))))))))
 
 (defun write-lispified-node (node-or-string path &key (indent 2) (if-exists :supersede))
@@ -177,25 +206,4 @@ IF-EXISTS is passed to OPEN (default :supersede)."
   path)
 
 (defun write-indent (stream indent level)
-  (loop :repeat (* indent level) :do (write-char #\Space stream)))
-
-(defun escape-html-text (text)
-  "Escape text for safe inclusion in HTML content."
-  (with-output-to-string (s)
-    (loop for ch across text
-          do (case ch
-               (#\& (write-string "&amp;" s))
-               (#\< (write-string "&lt;" s))
-               (#\> (write-string "&gt;" s))
-               (t   (write-char ch s))))))
-
-(defun escape-html-attribute (value)
-  "Escape text for safe inclusion in an HTML attribute value."
-  (with-output-to-string (s)
-    (loop for ch across value
-          do (case ch
-               (#\& (write-string "&amp;" s))
-               (#\" (write-string "&quot;" s))
-               (#\< (write-string "&lt;" s))
-               (#\> (write-string "&gt;" s))
-               (t   (write-char ch s))))))
+  (loop repeat (* indent level) do (write-char #\Space stream)))

@@ -11,13 +11,9 @@
   (asdf:system-relative-pathname :almighty-html "tests/html/"))
 
 (defun read-html-file (filename)
-  "Read an HTML file from the t/html/ directory and return its contents as a string."
-  (let ((path (merge-pathnames filename (test-html-dir))))
-    (with-open-file (stream path :direction :input :external-format :utf-8)
-      (let ((contents (make-string (file-length stream))))
-        (read-sequence contents stream)
-        ;; Trim trailing null characters from the buffer
-        (string-right-trim '(#\Null) contents)))))
+  "Read an HTML file from the tests/html/ directory and return its contents as a string."
+  (uiop:read-file-string (merge-pathnames filename (test-html-dir))
+                         :external-format :utf-8))
 
 (defun parse-html-file (filename)
   "Parse an HTML file from the t/html/ directory and return the document node."
